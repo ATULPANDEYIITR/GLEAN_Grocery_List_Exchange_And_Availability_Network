@@ -54,7 +54,7 @@ class SQLiteRepository:
                 script = (
                     "BEGIN IMMEDIATE;\n"
                     + migration.read_text(encoding="utf-8")
-                    + "\nINSERT INTO schema_migrations(version,name,applied_at) VALUES("
+                    + "\nINSERT OR IGNORE INTO schema_migrations(version,name,applied_at) VALUES("
                     + str(version) + ",'" + migration.name + "','" + utc_now() + "');\nCOMMIT;"
                 )
                 try:
