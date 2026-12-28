@@ -3,9 +3,8 @@ from __future__ import annotations
 
 import hmac
 from dataclasses import dataclass
-from typing import Any
 
-from .errors import AuthorizationError, ConfigurationError
+from .errors import AuthenticationError, AuthorizationError, ConfigurationError
 
 
 @dataclass(frozen=True)
@@ -40,13 +39,13 @@ class Authenticator:
 
     def authenticate(self, token: str | None) -> Principal:
         if not token:
-            raise AuthorizationError("valid bearer authentication is required")
+            raise AuthenticationError("valid bearer authentication is required")
         matched: Principal | None = None
         for known_token, principal in self._principals:
             if hmac.compare_digest(token, known_token):
                 matched = principal
         if matched is None:
-            raise AuthorizationError("valid bearer authentication is required")
+            raise AuthenticationError("valid bearer authentication is required")
         return matched
 
     @staticmethod

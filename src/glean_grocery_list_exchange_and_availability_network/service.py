@@ -4,7 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from .errors import AuthorizationError, ConflictError, NotFoundError, ValidationError
+from .errors import AuthorizationError, ConflictError
 from .repository import SQLiteRepository
 from .validation import (
     normalized_key,
@@ -152,6 +152,9 @@ class GleanService:
         self, *, product_name: str | None = None, area: str | None = None,
         store_id: str | None = None, currency: str | None = None, limit: int = 100,
     ) -> list[dict[str, Any]]:
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
+            from .errors import ValidationError
+            raise ValidationError("limit must be an integer between 1 and 500")
         product_key = normalized_key(product_name) if product_name else None
         area_key = normalized_key(area) if area else None
         currency_code = require_currency(currency) if currency else None
@@ -185,14 +188,17 @@ class GleanService:
         self, owner_id: str, title: str, items: list[dict[str, Any]]
     ) -> dict[str, Any]:
         owner = require_text(owner_id, "owner_id", maximum=120)
+        normalized_items = require_items(items, allow_empty=False)
         data = {"title": require_text(title, "title", maximum=120),
-                "items": require_items(items, allow_empty=False),
-                "status": "open",
-                "participants": [{"actor_id": owner, "items": require_items(items, allow_empty=False),
-                                  "joined_at": utc_now()}]}
+                "items": normalized_items, "status": "open",
+                "participants": [{"actor_id": owner, "items": normalized_items, "joined_at": utc_now()}]}
         entity = self.repository.create_entity("shared_order", owner, data)
         self._audit(owner, "shared_order.created", "shared_order", entity["id"])
         return self._public(entity)
+
+    def list_shared_orders(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        return [self._public(row) for row in self.repository.list_entities("shared_order", limit=limit)
+                if row["data"].get("status") == "open"]
 
     def join_shared_order(
         self, actor_id: str, order_id: str, items: list[dict[str, Any]]
@@ -278,7 +284,10 @@ class GleanService:
                 continue
             results.append(offer)
         results.sort(key=lambda offer: (Decimal(offer["unit_price"]), offer["product_name"].casefold()))
-        return results[:max(1, min(int(limit), 50))]
+        if not isinstance(limit, int) or isinstance(limit, bool):
+            from .errors import ValidationError
+            raise ValidationError("limit must be an integer")
+        return results[:max(1, min(limit, 50))]
 
     def list_audit_events(self, *, actor_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         return self.repository.list_audit_events(actor_id=actor_id, limit=limit)

@@ -5,10 +5,13 @@ from glean_grocery_list_exchange_and_availability_network.http_api import create
 from glean_grocery_list_exchange_and_availability_network.repository import SQLiteRepository
 from glean_grocery_list_exchange_and_availability_network.service import GleanService
 
+MEMBER = "member-token-012345678901234567890"
+MANAGER = "manager-token-012345678901234567890"
+ADMIN = "admin-token-012345678901234567890"
 TOKENS = {
-    "member-token-012345678901234567890": {"subject": "member-1", "role": "member"},
-    "manager-token-012345678901234567890": {"subject": "merchant-1", "role": "store_manager"},
-    "admin-token-012345678901234567890": {"subject": "admin-1", "role": "admin"},
+    MEMBER: {"subject": "member-1", "role": "member"},
+    MANAGER: {"subject": "merchant-1", "role": "store_manager"},
+    ADMIN: {"subject": "admin-1", "role": "admin"},
 }
 
 
@@ -52,16 +55,16 @@ def test_grocery_list_lifecycle_and_owner_isolation():
     status, created, headers = request(
         app, "/api/v1/grocery-lists", "POST",
         {"title": "Weekly", "items": [{"product_name": "Rice", "quantity": 2, "unit": "kg"}]},
-        TOKENS_KEY := "member-token-012345678901234567890",
+        MEMBER,
     )
     assert status == 201
     assert headers["Cache-Control"] == "no-store"
     identifier = created["data"]["id"]
-    assert request(app, f"/api/v1/grocery-lists/{identifier}", token=TOKENS_KEY)[0] == 200
-    assert request(app, f"/api/v1/grocery-lists/{identifier}", token="manager-token-012345678901234567890")[0] == 404
+    assert request(app, f"/api/v1/grocery-lists/{identifier}", token=MEMBER)[0] == 200
+    assert request(app, f"/api/v1/grocery-lists/{identifier}", token=MANAGER)[0] == 404
     status, updated, _ = request(
         app, f"/api/v1/grocery-lists/{identifier}/items", "POST",
-        {"product_name": "Milk", "quantity": 1}, TOKENS_KEY, headers={"HTTP_IF_MATCH": '"1"'},
+        {"product_name": "Milk", "quantity": 1}, MEMBER, headers={"HTTP_IF_MATCH": '"1"'},
     )
     assert status == 200
     assert len(updated["data"]["items"]) == 2
@@ -69,34 +72,45 @@ def test_grocery_list_lifecycle_and_owner_isolation():
 
 def test_store_manager_role_and_savings_api():
     app = build_app()
-    member_token = "member-token-012345678901234567890"
-    manager_token = "manager-token-012345678901234567890"
-    assert request(app, "/api/v1/stores", "POST", {"name": "Shop", "area": "A"},
-                   member_token)[0] == 403
+    assert request(app, "/api/v1/stores", "POST", {"name": "Shop", "area": "A"}, MEMBER)[0] == 403
     status, store, _ = request(app, "/api/v1/stores", "POST",
-                               {"name": "Shop", "area": "A"}, manager_token)
+                               {"name": "Shop", "area": "A"}, MANAGER)
     assert status == 201
     request(app, "/api/v1/availability", "POST", {
         "store_id": store["data"]["id"], "product_name": "Rice",
         "quantity_available": 10, "unit": "kg", "unit_price": "50",
-    }, manager_token)
+    }, MANAGER)
     status, result, _ = request(app, "/api/v1/analytics/savings", "POST", {
         "items": [{"product_name": "Rice", "quantity": 2, "unit": "kg"}],
-    }, member_token)
+    }, MEMBER)
     assert status == 200
     assert result["data"]["estimated_total"] == "100.00"
 
 
 def test_request_size_and_media_type_limits():
     app = build_app(max_bytes=1024)
-    token = "member-token-012345678901234567890"
     assert request(app, "/api/v1/grocery-lists", "POST",
-                   {"title": "x" * 2000}, token)[0] == 413
+                   {"title": "x" * 2000}, MEMBER)[0] == 413
     assert request(app, "/api/v1/grocery-lists", "POST",
-                   {"title": "List"}, token, content_type="text/plain")[0] == 415
+                   {"title": "List"}, MEMBER, content_type="text/plain")[0] == 415
 
 
 def test_admin_only_audit_endpoint():
     app = build_app()
-    assert request(app, "/api/v1/audit-events", token="member-token-012345678901234567890")[0] == 403
-    assert request(app, "/api/v1/audit-events", token="admin-token-012345678901234567890")[0] == 200
+    assert request(app, "/api/v1/audit-events", token=MEMBER)[0] == 403
+    assert request(app, "/api/v1/audit-events", token=ADMIN)[0] == 200
+
+
+def test_shared_order_creation_and_join_route():
+    app = build_app()
+    status, created, _ = request(app, "/api/v1/shared-orders", "POST", {
+        "title": "Bulk purchase",
+        "items": [{"product_name": "Oil", "quantity": 2, "unit": "l"}],
+    }, MEMBER)
+    assert status == 201
+    status, joined, _ = request(app, f"/api/v1/shared-orders/{created['data']['id']}/join", "POST", {
+        "items": [{"product_name": "Rice", "quantity": 1, "unit": "kg"}],
+    }, MANAGER)
+    assert status == 200
+    assert len(joined["data"]["participants"]) == 2
+    assert request(app, "/api/v1/shared-orders", token=MEMBER)[0] == 200

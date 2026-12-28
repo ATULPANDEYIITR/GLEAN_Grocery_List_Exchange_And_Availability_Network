@@ -9,7 +9,7 @@ from urllib.parse import parse_qs
 from .auth import Authenticator, Principal
 from .config import Settings
 from .errors import (
-    AuthorizationError, ConfigurationError, ConflictError, GleanError, NotFoundError,
+    AuthenticationError, AuthorizationError, ConflictError, GleanError, NotFoundError,
     ValidationError,
 )
 from .repository import SQLiteRepository
@@ -120,7 +120,7 @@ class GleanWSGIApplication:
             authorization = environ.get("HTTP_AUTHORIZATION", "")
             scheme, _, token = authorization.partition(" ")
             if scheme.lower() != "bearer" or not token:
-                raise AuthorizationError("valid bearer authentication is required")
+                raise AuthenticationError("valid bearer authentication is required")
             principal = self.authenticator.authenticate(token)
             payload = _body(environ, self.max_request_bytes) if method in {"POST", "PATCH", "PUT"} else {}
             status, result = self._dispatch(method, path, payload, principal, environ)
@@ -133,8 +133,12 @@ class GleanWSGIApplication:
             return self._respond(start_response, HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {
                 "error": "unsupported_media_type", "message": "Send the request as application/json.",
             })
+        except AuthenticationError as exc:
+            return self._respond(start_response, HTTPStatus.UNAUTHORIZED, {
+                "error": "authentication_error", "message": str(exc),
+            })
         except AuthorizationError as exc:
-            return self._respond(start_response, HTTPStatus.FORBIDDEN if "role" in str(exc) or "allowed" in str(exc) else HTTPStatus.UNAUTHORIZED, {
+            return self._respond(start_response, HTTPStatus.FORBIDDEN, {
                 "error": "authorization_error", "message": str(exc),
             })
         except ValidationError as exc:
@@ -175,18 +179,16 @@ class GleanWSGIApplication:
                 )
         if path.startswith("/api/v1/grocery-lists/"):
             parts = path.split("/")
-            if len(parts) == 5 and parts[4] == "items" and method == "POST":
-                self._check_if_match(environ)
-                version = self._if_match_version(environ)
+            if len(parts) == 6 and parts[5] == "items" and method == "POST":
                 return HTTPStatus.OK, self.service.add_grocery_item(
-                    actor, parts[3], body, expected_version=version
+                    actor, parts[4], body, expected_version=self._if_match_version(environ)
                 )
-            if len(parts) == 5 and parts[4] == "archive" and method == "POST":
+            if len(parts) == 6 and parts[5] == "archive" and method == "POST":
                 return HTTPStatus.OK, self.service.archive_grocery_list(
-                    actor, parts[3], expected_version=self._if_match_version(environ)
+                    actor, parts[4], expected_version=self._if_match_version(environ)
                 )
-            if len(parts) == 4 and method == "GET":
-                return HTTPStatus.OK, self.service.get_grocery_list(actor, parts[3])
+            if len(parts) == 5 and method == "GET":
+                return HTTPStatus.OK, self.service.get_grocery_list(actor, parts[4])
         if path == "/api/v1/stores":
             if method == "POST":
                 self.authenticator.require_role(principal, "store_manager")
@@ -215,10 +217,15 @@ class GleanWSGIApplication:
                     currency=_single_query(environ, "currency"),
                     limit=_integer(_single_query(environ, "limit"), "limit", 100),
                 )
-        if path == "/api/v1/shared-orders" and method == "POST":
-            return HTTPStatus.CREATED, self.service.create_shared_order(
-                actor, body.get("title"), body.get("items")
-            )
+        if path == "/api/v1/shared-orders":
+            if method == "POST":
+                return HTTPStatus.CREATED, self.service.create_shared_order(
+                    actor, body.get("title"), body.get("items")
+                )
+            if method == "GET":
+                return HTTPStatus.OK, self.service.list_shared_orders(
+                    limit=_integer(_single_query(environ, "limit"), "limit", 100)
+                )
         if path.startswith("/api/v1/shared-orders/") and path.endswith("/join") and method == "POST":
             parts = path.split("/")
             if len(parts) == 5:
@@ -256,10 +263,6 @@ class GleanWSGIApplication:
         if version < 1:
             raise ValidationError("If-Match must be a positive resource version")
         return version
-
-    @classmethod
-    def _check_if_match(cls, environ: dict[str, Any]) -> None:
-        cls._if_match_version(environ)
 
 
 def create_app(

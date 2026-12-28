@@ -20,5 +20,9 @@ class AuthorizationError(GleanError):
     """The authenticated actor is not allowed to perform the operation."""
 
 
+class AuthenticationError(AuthorizationError):
+    """Credentials are missing or invalid."""
+
+
 class ConfigurationError(GleanError):
     """The application has invalid or incomplete runtime configuration."""
