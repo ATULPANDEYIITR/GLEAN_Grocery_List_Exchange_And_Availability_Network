@@ -1,6 +1,7 @@
-﻿__pycache__/
+__pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 .venv/
 venv/
 .env
@@ -9,3 +10,7 @@ dist/
 build/
 *.egg-info/
 .coverage
+htmlcov/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm

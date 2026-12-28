@@ -1,22 +1,46 @@
-﻿[build-system]
-requires = ["setuptools>=68", "wheel"]
+[build-system]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "glean_grocery_list_exchange_and_availability_network"
-version = "0.1.0"
-description = "Helps neighbours coordinate grocery purchases, compare local shop availability and share bulk-buying opportunities without requiring a large marketplace."
+name = "glean-grocery-network"
+version = "0.3.0"
+description = "Neighbourhood grocery lists, local availability, shared ordering and basket comparison."
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "MIT"}
+license = "MIT"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "ruff>=0.6", "coverage[toml]>=7.6", "pip-audit>=2.7"]
+server = ["gunicorn>=22.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+glean_grocery_list_exchange_and_availability_network = ["migrations/*.sql"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["B101"]
+
+[tool.coverage.run]
+branch = true
+source = ["glean_grocery_list_exchange_and_availability_network"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

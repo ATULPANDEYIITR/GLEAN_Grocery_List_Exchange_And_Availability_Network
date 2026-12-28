@@ -1,0 +1,22 @@
+services:
+  glean-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:${GLEAN_PORT:-8080}:${GLEAN_PORT:-8080}"
+    volumes:
+      - glean-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  glean-data:
