@@ -228,8 +228,8 @@ class GleanWSGIApplication:
                 )
         if path.startswith("/api/v1/shared-orders/") and path.endswith("/join") and method == "POST":
             parts = path.split("/")
-            if len(parts) == 5:
-                return HTTPStatus.OK, self.service.join_shared_order(actor, parts[3], body.get("items"))
+            if len(parts) == 6:
+                return HTTPStatus.OK, self.service.join_shared_order(actor, parts[4], body.get("items"))
         if path == "/api/v1/analytics/savings" and method == "POST":
             return HTTPStatus.OK, self.service.compare_basket(
                 actor, body.get("items"), area=body.get("area"),
