@@ -1,4 +1,4 @@
-from decimal import Decimal
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -16,7 +16,9 @@ def setup_service():
 
 def test_grocery_lists_are_owner_scoped_and_audited():
     service, repository = setup_service()
-    created = service.create_grocery_list("alice", "Weekly", [{"product_name": "Rice", "quantity": 2, "unit": "kg"}])
+    created = service.create_grocery_list(
+        "alice", "Weekly", [{"product_name": "Rice", "quantity": 2, "unit": "kg"}]
+    )
     assert created["status"] == "active"
     assert len(service.list_grocery_lists("alice")) == 1
     assert service.list_grocery_lists("bob") == []
@@ -42,18 +44,28 @@ def test_store_ownership_availability_and_basket_comparison():
     assert comparison["lines"][0]["best_offer"]["store"]["name"] == "Daily Needs"
 
 
-def test_expired_offers_and_substitution_exclusions():
+def test_expired_offers_and_substitution_matching():
     service, _ = setup_service()
     store = service.create_store("merchant", "Green Basket", "Gomti Nagar")
+    expired_at = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    service.publish_offer("merchant", store["id"], "Expired Beans", 5, "kg", "90",
+                          category="pulses", expires_at=expired_at)
     service.publish_offer("merchant", store["id"], "Red Lentils", 5, "kg", "90",
                           category="pulses", tags=["vegan"])
     service.publish_offer("merchant", store["id"], "Yellow Lentils", 5, "kg", "85",
                           category="pulses", tags=["vegan", "gluten-free"])
-    suggestions = service.suggest_substitutions(
+    offers = service.search_offers(area="Gomti Nagar")
+    assert {offer["product_name"] for offer in offers} == {"Red Lentils", "Yellow Lentils"}
+    allowed = service.suggest_substitutions(
+        "alice", category="pulses", unit="kg", original_product="Red Lentils",
+        area="Gomti Nagar",
+    )
+    assert allowed[0]["product_name"] == "Yellow Lentils"
+    excluded = service.suggest_substitutions(
         "alice", category="pulses", unit="kg", original_product="Red Lentils",
         excluded_tags=["gluten-free"], area="Gomti Nagar",
     )
-    assert suggestions == []
+    assert excluded == []
 
 
 def test_shared_order_membership_and_version_conflict():
@@ -65,6 +77,7 @@ def test_shared_order_membership_and_version_conflict():
         "bob", order["id"], [{"product_name": "Rice", "quantity": 5, "unit": "kg"}]
     )
     assert len(joined["participants"]) == 2
+    assert len(service.list_shared_orders()) == 1
     with pytest.raises(ConflictError):
         service.repository.update_entity(
             "shared_order", order["id"], "alice", order, expected_version=1

@@ -1,4 +1,4 @@
-"""SQLite persistence with transactions, indexes and optimistic concurrency."""
+"""SQLite persistence with migrations, transactions, indexes and optimistic concurrency."""
 from __future__ import annotations
 
 import json
@@ -22,10 +22,7 @@ class SQLiteRepository:
             Path(self.database_path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._connection = sqlite3.connect(
-            self.database_path,
-            check_same_thread=False,
-            isolation_level=None,
-            timeout=5.0,
+            self.database_path, check_same_thread=False, isolation_level=None, timeout=5.0,
             uri=self.database_path.startswith("file:"),
         )
         self._connection.row_factory = sqlite3.Row
@@ -37,37 +34,43 @@ class SQLiteRepository:
 
     def _initialize(self) -> None:
         with self._lock:
-            self._connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS entities (
-                    kind TEXT NOT NULL,
-                    id TEXT NOT NULL,
-                    owner_id TEXT NOT NULL,
-                    payload TEXT NOT NULL,
-                    version INTEGER NOT NULL DEFAULT 1 CHECK(version > 0),
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    PRIMARY KEY(kind, id)
-                );
-                CREATE INDEX IF NOT EXISTS idx_entities_kind_owner_created
-                    ON entities(kind, owner_id, created_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_entities_kind_created
-                    ON entities(kind, created_at DESC);
-                CREATE TABLE IF NOT EXISTS audit_events (
-                    id TEXT PRIMARY KEY,
-                    actor_id TEXT NOT NULL,
-                    action TEXT NOT NULL,
-                    resource_type TEXT NOT NULL,
-                    resource_id TEXT NOT NULL,
-                    metadata TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_audit_actor_created
-                    ON audit_events(actor_id, created_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_audit_resource_created
-                    ON audit_events(resource_type, resource_id, created_at DESC);
-                """
+            self._connection.execute(
+                """CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    applied_at TEXT NOT NULL
+                )"""
             )
+            migration_dir = Path(__file__).parent / "migrations"
+            if not migration_dir.is_dir():
+                raise RuntimeError("database migration directory is missing")
+            for migration in sorted(migration_dir.glob("[0-9][0-9][0-9]_*.sql")):
+                version = int(migration.name.split("_", 1)[0])
+                applied = self._connection.execute(
+                    "SELECT 1 FROM schema_migrations WHERE version=?", (version,)
+                ).fetchone()
+                if applied:
+                    continue
+                script = (
+                    "BEGIN IMMEDIATE;\n"
+                    + migration.read_text(encoding="utf-8")
+                    + "\nINSERT INTO schema_migrations(version,name,applied_at) VALUES("
+                    + str(version) + ",'" + migration.name + "','" + utc_now() + "');\nCOMMIT;"
+                )
+                try:
+                    self._connection.executescript(script)
+                except Exception:
+                    if self._connection.in_transaction:
+                        self._connection.rollback()
+                    raise
+
+    @property
+    def schema_version(self) -> int:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT MAX(version) AS version FROM schema_migrations"
+            ).fetchone()
+        return int(row["version"] or 0)
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -95,13 +98,9 @@ class SQLiteRepository:
         if row is None:
             return None
         return {
-            "kind": row["kind"],
-            "id": row["id"],
-            "owner_id": row["owner_id"],
-            "data": json.loads(row["payload"]),
-            "version": row["version"],
-            "created_at": row["created_at"],
-            "updated_at": row["updated_at"],
+            "kind": row["kind"], "id": row["id"], "owner_id": row["owner_id"],
+            "data": json.loads(row["payload"]), "version": row["version"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
 
     def create_entity(
@@ -158,12 +157,7 @@ class SQLiteRepository:
         return [self._entity(row) for row in rows]  # type: ignore[misc]
 
     def update_entity(
-        self,
-        kind: str,
-        entity_id: str,
-        owner_id: str,
-        payload: dict[str, Any],
-        *,
+        self, kind: str, entity_id: str, owner_id: str, payload: dict[str, Any], *,
         expected_version: int | None = None,
     ) -> dict[str, Any]:
         encoded = self._encode(payload)
@@ -212,13 +206,11 @@ class SQLiteRepository:
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         event = {
-            "id": str(uuid4()),
-            "actor_id": require_text(actor_id, "actor_id", maximum=120),
+            "id": str(uuid4()), "actor_id": require_text(actor_id, "actor_id", maximum=120),
             "action": require_text(action, "action", maximum=80),
             "resource_type": require_text(resource_type, "resource_type", maximum=60),
             "resource_id": require_text(resource_id, "resource_id", maximum=120),
-            "metadata": metadata or {},
-            "created_at": utc_now(),
+            "metadata": metadata or {}, "created_at": utc_now(),
         }
         encoded = self._encode(event["metadata"])
         with self._transaction() as connection:
@@ -252,6 +244,5 @@ class SQLiteRepository:
         ]
 
     def close(self) -> None:
-        """Close the underlying SQLite connection."""
         with self._lock:
             self._connection.close()

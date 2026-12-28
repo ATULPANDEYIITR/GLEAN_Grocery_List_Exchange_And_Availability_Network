@@ -10,11 +10,13 @@ def test_repository_persists_entities_across_instances(tmp_path):
     path = str(tmp_path / "glean.sqlite3")
     first = SQLiteRepository(path)
     record = first.create_entity("store", "owner-1", {"name": "Corner Shop"})
+    assert first.schema_version == 1
     first.close()
 
     second = SQLiteRepository(path)
     loaded = second.get_entity("store", record["id"], owner_id="owner-1")
     assert loaded["data"]["name"] == "Corner Shop"
+    assert second.schema_version == 1
     second.close()
 
 
